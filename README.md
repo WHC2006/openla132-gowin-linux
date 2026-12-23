@@ -1,7 +1,6 @@
-# ACG720 LA32 Linux SoC — OpenLA132 + DDR3 + UART + HDMI Terminal
-# ACG720 LA32 Linux SoC —— OpenLA132 + DDR3 + 串口 + HDMI 终端
+# ACG720 GW5AT-138k LA32 Linux SoC — OpenLA132 + DDR3 + UART + HDMI Terminal
 
-> 中文 / English bilingual README
+
 
 ## Overview / 概述
 
