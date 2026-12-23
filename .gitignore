@@ -1,0 +1,27 @@
+# Vendor-generated / restricted files (not committed)
+# Gowin DDR3 IP is generated locally via fpga/ip/gen_ddr3_ip.tcl
+fpga/ip/DDR3_IP.v
+fpga/ip/DDR3_IP/
+fpga/ip/ddr3_prj/
+# Gowin EDA synthesis / P&R outputs
+fpga/impl/
+
+# Prebuilt binaries (build locally from source)
+prebuilt/
+
+# FPGA build outputs
+fpga/fw/bootrom.bin
+fpga/fw/bootrom.elf
+fpga/fw/kernel.bin
+
+# Kernel / initramfs build outputs
+linux/rootfs.cpio.gz
+linux/gen_init_cpio
+linux/*.list
+
+# Misc
+*.log
+__pycache__/
+*.pyc
+linux-7.2.3/
+*.tar.xz

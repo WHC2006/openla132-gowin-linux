@@ -1,0 +1,165 @@
+NOTICE — Component provenance and license breakdown
+组件来源与许可归属说明
+====================================================
+
+This repository (`openla132-gowin-linux`) is a Gowin ACG720 (GW5AT-138B)
+adaptation of OpenLA132.  It combines code from several origins.  The list
+below records which files come from upstream and which are new/modified.
+
+本仓库（`openla132-gowin-linux`）是 OpenLA132 在高云 ACG720（GW5AT-138B）
+上的移植适配。仓库包含不同来源的代码，下面明确列出各部分的来源和许可。
+
+
+1. OpenLA132 core — from loongson/OpenLACores
+   OpenLA132 处理器核（来自 loongson/OpenLACores）
+----------------------------------------------------
+Upstream / 上游: https://github.com/loongson/OpenLACores
+Commit / 提交:   c57eb5b57c12e788fda11c06bf20ca827f26ee16
+License / 许可:  Mulan PSL v2 (木兰宽松许可证第 2 版)
+Copyright / 版权: Copyright (c) 2026 Loongson Technology Corporation Limited
+
+Files / 文件:
+  - `fpga/src/openla132/**`
+    Verbatim copy from upstream `design/sys/openla132/`, including the
+    upstream `LICENSE` (`fpga/src/openla132/LICENSE`) and `README_en.md`.
+    All original copyright and Mulan PSL v2 headers are preserved.
+    从上游 `design/sys/openla132/` 原样复制，保留上游 LICENSE 与
+    README_en.md，所有原始版权声明和 Mulan PSL v2 文件头均保持不变。
+  - `fpga/src/csr_cpucfg.v`
+    Modified copy of upstream `csr/csr_cpucfg.v`; the original copyright
+    and Mulan PSL v2 header are retained.  Change: `cpucfg4` counter clock
+    frequency is set to 24 MHz to match the ACG720 core clock.
+    上游 `csr/csr_cpucfg.v` 的修改副本，保留原始版权与 Mulan PSL v2 文件头；
+    修改内容：`cpucfg4` 计数器时钟频率改为 24 MHz，以匹配 ACG720 核心时钟。
+
+All other files in `fpga/src/openla132/**` are unmodified copies of the
+upstream OpenLA132 RTL.  Upstream files keep their own headers; nothing in
+this repository removes or obscures upstream copyright notices.
+
+`fpga/src/openla132/**` 中其余文件均为上游 OpenLA132 RTL 的原样副本，
+保留各自原始文件头；本仓库不会移除或遮蔽上游版权声明。
+
+
+2. ACG720 adaptation layer, HDMI terminal, BootROM, build scripts
+   ACG720 适配层、HDMI 终端、BootROM 与构建脚本
+----------------------------------------------------
+New or modified by this project (WHC2006), licensed under Mulan PSL v2
+unless a file states otherwise.  See `LICENSE`.
+
+本项目新增/修改的适配代码（WHC2006），除另有说明外均采用 Mulan PSL v2 许可，
+详见 `LICENSE`。
+
+Files / 文件:
+  - SoC integration and bus adaptation (SoC 集成与总线适配):
+    `fpga/src/soc_top.v`, `soc_interconnect.v`, `soc_pll.v`,
+    `async_fifo.v`, `axi_cdc_bridge.v`, `axi_ddr3_bridge.v`,
+    `uart_16550_bus.v`, `openla132_all.v`
+  - HDMI text terminal and video output (HDMI 文本终端与视频输出):
+    `fpga/src/hdmi_text_terminal.v`, `char_ram.v`, `font_rom.v`,
+    `dvi_encoder.v` (soft TMDS encoder + serializer wrapper),
+    `oddr_serializer.v` (project-owned Gowin ODDR lane serializer adapter,
+    replacing the GowinSynthesis-generated `gowin_ddr.v`),
+    `fpga/fw/font_rom.hex`
+  - BootROM (启动 ROM):
+    `fpga/src/bootrom.v`, `fpga/fw/bootrom.c`, `fpga/fw/start.S`,
+    `fpga/fw/bootrom.ld`, `fpga/fw/bootrom.hex`
+  - Constraints and Gowin build scripts (约束与高云构建脚本):
+    `fpga/src/soc_acg720.cst`, `fpga/src/soc_acg720.sdc`,
+    `fpga/build.tcl`, `fpga/pnr.tcl`, `fpga/tools/**`
+  - DDR3 IP generation configuration (DDR3 IP 生成配置/脚本):
+    `fpga/ip/gen_ddr3_ip.tcl`, `fpga/ip/README.md`
+  - Linux config, device tree and build scripts (内核配置、设备树与构建脚本):
+    `linux/config`, `linux/labcore.dts`, `linux/dts-Makefile`,
+    `linux/build_kernel.sh`, `linux/build_rootfs.sh`,
+    `linux/rootfs/**`
+  - Repository documentation (仓库文档):
+    `README.md`, `NOTICE`, `.gitignore`
+
+Note / 说明:
+  - Some adaptation files instantiate Gowin primitives (PLL, ODDR, GSR, ...)
+    or use Gowin primitive names in RTL.  They are hand-written source and
+    contain no vendor-encrypted IP code.
+    部分适配 RTL 例化了高云原语（PLL、ODDR、GSR 等）或在 RTL 中使用高云原语，
+    均为手写源码，不包含厂商加密 IP 代码。
+  - `dvi_encoder.v` / `oddr_serializer.v` implement the TMDS encoder and
+    DDR serializer for the HDMI terminal in this project.  The previously
+    used vendor-generated `gowin_ddr.v` was removed and replaced by
+    `oddr_serializer.v`.
+    `dvi_encoder.v` / `oddr_serializer.v` 为本项目 HDMI 终端的 TMDS 编码与
+    DDR 并串转换适配；原厂商生成文件 `gowin_ddr.v` 已移除并由
+    `oddr_serializer.v` 替代。
+
+
+3. Gowin DDR3 IP — NOT included in this repository
+   高云 DDR3 IP —— 不包含在本仓库中
+----------------------------------------------------
+`fpga/ip/DDR3_IP.v` is generated locally by the Gowin EDA IP Core Generator
+using `fpga/ip/gen_ddr3_ip.tcl`.  Generated DDR3 IP files contain
+vendor-encrypted IP source and are subject to the Gowin EDA license/EULA,
+so they are intentionally excluded by `.gitignore` and must be generated
+locally after installing Gowin EDA.
+
+`fpga/ip/DDR3_IP.v` 由高云 EDA IP Core Generator 根据
+`fpga/ip/gen_ddr3_ip.tcl` 在本地生成。生成的 DDR3 IP 文件包含厂商加密 IP
+源码并受高云 EDA 许可/EULA 约束，因此已通过 `.gitignore` 排除，需安装
+高云 EDA 后在本地生成。
+
+Gowin EDA temporary/generated outputs (synthesis/place-and-route output
+under `fpga/impl/`, Gowin-generated netlists, encrypted IP files, and
+prebuilt bitstreams) are excluded by `.gitignore`.
+高云 EDA 临时/生成产物（`fpga/impl/` 下的综合/布局布线结果、高云生成网表、
+加密 IP 文件以及预编译比特流）均通过 `.gitignore` 排除。
+
+
+4. lazybox — MIT License
+   lazybox —— MIT 许可
+----------------------------------------------------
+Upstream / 上游: https://github.com/WHC2006/lazybox
+License / 许可:  MIT
+License text / 许可全文: `linux/lazybox-LICENSE`
+
+lazybox is NOT vendored in this repository; prebuilt binaries (including
+`lazybox`, `kernel.bin`, `rootfs.cpio.gz`) are excluded by `.gitignore`.
+Build it from upstream with `PROFILE=full STATIC=1`; see `README.md`.
+
+本仓库未收录 lazybox 源码，预编译二进制（`lazybox`、`kernel.bin`、
+`rootfs.cpio.gz` 等）已由 `.gitignore` 排除。请从上游以
+`PROFILE=full STATIC=1` 构建，具体见 `README.md`。
+
+
+5. Linux kernel — not included
+   Linux 内核 —— 不包含
+----------------------------------------------------
+The Linux kernel is not distributed in this repository.  The Linux kernel
+is licensed under GPL-2.0; obtain the Linux 7.2.3 source tree separately
+(default location `../linux-7.2.3`, override with `KERNEL_DIR`).  The
+kernel config, device tree and build scripts in `linux/` are project files
+under Mulan PSL v2.
+
+本仓库不包含 Linux 内核源码。Linux 内核采用 GPL-2.0 许可，请自行获取
+Linux 7.2.3 源码树（默认位于 `../linux-7.2.3`，可用 `KERNEL_DIR` 覆盖）。
+`linux/` 下的内核配置、设备树和构建脚本为本项目文件，采用 Mulan PSL v2。
+
+
+6. Repository policy summary
+   仓库提交策略摘要
+----------------------------------------------------
+Committed / 提交内容:
+  - Project-owned adaptation RTL, BootROM, HDMI terminal and build scripts
+    项目自有的适配 RTL、BootROM、HDMI 终端和构建脚本
+  - IP generation configuration/scripts (`fpga/ip/gen_ddr3_ip.tcl`)
+    IP 生成配置/脚本
+  - Constraint files (`fpga/src/soc_acg720.cst`, `fpga/src/soc_acg720.sdc`)
+    约束文件
+  - Kernel config, DTS, initramfs config, and reproduction instructions
+    内核配置、设备树、initramfs 配置与复现说明
+  - Upstream OpenLA132 sources with original copyright/license notices
+    保留原始版权/许可声明的上游 OpenLA132 源码
+
+Excluded via `.gitignore` / 通过 `.gitignore` 排除:
+  - Gowin-generated/encrypted IP (`fpga/ip/DDR3_IP.v` and related dirs)
+    高云生成/加密 IP
+  - Gowin EDA temporary and implementation outputs (`fpga/impl/`, logs)
+    高云 EDA 临时与实现产物
+  - Prebuilt binaries/bitstreams (`prebuilt/`, `*.fs.gz`, kernel images)
+    预编译二进制/比特流
