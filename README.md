@@ -10,10 +10,11 @@
 | **CPU**: OpenLA132 (`loongarch,la132`) with MMU and 16KB I/D caches, 24 MHz core clock. | **CPU**：OpenLA132（`loongarch,la132`），带 MMU 和 16KB I/D Cache，核心时钟 24 MHz。 |
 | **Memory**: On-board DDR3 via Gowin DDR3 IP (200 MHz `memory_clk`) + AXI CDC bridge; ~128 MB available to Linux. | **内存**：板载 DDR3，通过高云 DDR3 IP（200 MHz `memory_clk`）+ AXI CDC 桥接，内核可用约 128 MB。 |
 | **Serial**: 16550A-compatible UART at `0x1fe00000`, 115200 8N1 console. | **串口**：16550A 兼容 UART（`0x1fe00000`），115200 8N1 控制台。 |
-| **BootROM**: 4KB on-chip BootROM; receives and checksums the kernel image over UART at 1.5 Mbps, loads it into DDR3 and jumps to the entry. | **BootROM**：片内 4KB BootROM，通过 UART 以 1.5 Mbps 接收并校验内核镜像，加载到 DDR3 后跳转。 |
+| **microSD**: On-board microSD socket driven in SPI mode (`sd_spi_master.v`, 0x1fe01000); supports SDHC/SDXC cards (tested with 32GB); raw sector access (no filesystem needed). | **microSD**：板载 microSD 卡槽，以 SPI 模式驱动（`sd_spi_master.v`，0x1fe01000）；支持 SDHC/SDXC（已用 32GB 卡验证）；直接读写原始扇区（无需文件系统）。 |
+| **BootROM**: 8KB on-chip BootROM; initialises the SD card, loads and checksum-verifies the kernel image from SD (LBA 2048 header + data) into DDR3 and jumps to the entry; UART flash mode writes a new kernel image to SD at 1.5 Mbps, then boots it from SD. | **BootROM**：片内 8KB BootROM，初始化 SD 卡，从 SD 卡（LBA 2048 头部 + 数据块）加载内核镜像到 DDR3、校验后跳转；UART 烧录模式以 1.5 Mbps 接收新内核镜像写入 SD 卡，再从 SD 卡启动。 |
 | **Linux**: Trimmed Linux 7.2.3 (LA32) with embedded lazybox initramfs; boots straight into an interactive shell. | **Linux**：裁剪过的 Linux 7.2.3（LA32），内嵌 lazybox initramfs，启动后直接进入交互 Shell。 |
 | **HDMI**: 640×480@60 DVI/TMDS text terminal snooping UART TX bytes onto an 80×25 screen; both HDMI ports (HDMI1/HDMI2) show the same picture; 5V/HPD and TMDS use a monitor wake-up power-on sequence. | **HDMI**：640×480@60 DVI/TMDS 文本终端，监听 UART 发送字节并实时显示到 80×25 字符屏幕；两路 HDMI 接口（HDMI1 / HDMI2）同时输出同一画面；上电时按显示器唤醒时序控制 5V/HPD 与 TMDS。 |
-| **Out of the box**: BootROM waits for the UART kernel upload; once booted, the serial shell and HDMI screen stay in sync. | **上电即用**：先由 BootROM 等串口加载内核；加载完成后串口 Shell 与 HDMI 屏幕内容同步。 |
+| **Out of the box**: BootROM boots the kernel from the microSD card automatically; to flash/update the kernel, send `'F'` during the boot window (done automatically by `uart_boot.py`), which writes the image to SD over UART and boots it from SD. Once booted, the serial shell and HDMI screen stay in sync. | **上电即用**：BootROM 默认从 microSD 卡自动启动内核；需要烧录/更新内核时，在启动窗口发送 `'F'`（`uart_boot.py` 会自动发送），通过串口把镜像写入 SD 卡并从 SD 卡启动。启动完成后串口 Shell 与 HDMI 屏幕内容同步。 |
 
 ## Repository Layout / 仓库结构
 
@@ -21,7 +22,7 @@
 acg720-linux/
 ├── fpga/
 │   ├── build.tcl / pnr.tcl       # Gowin EDA synthesis / place-and-route scripts | 高云 EDA 综合/布局布线脚本
-│   ├── src/                      # SoC RTL (soc_top, PLL, UART, HDMI terminal, ...) | SoC RTL
+│   ├── src/                      # SoC RTL (soc_top, PLL, UART, SD SPI, HDMI terminal, ...) | SoC RTL
 │   │   └── openla132/            # OpenLA132 core sources (copied from OpenLACores) | OpenLA132 核源码
 │   ├── ip/
 │   │   ├── gen_ddr3_ip.tcl       # Gowin DDR3 IP generation script (IP not committed) | IP 生成脚本（IP 本体不提交）
@@ -31,7 +32,7 @@ acg720-linux/
 │       ├── build_bootrom.sh      # Build BootROM -> bootrom.hex | 编译 BootROM
 │       ├── build_fpga.sh         # Run gw_sh to generate project.fs | 调用 gw_sh 生成 bitstream
 │       ├── flash.sh              # Flash the bitstream with programmer_cli | 烧录比特流
-│       └── uart_boot.py          # Upload kernel.bin over UART and attach console | 串口上传内核并进入控制台
+│       └── uart_boot.py          # Flash kernel.bin to SD over UART, then attach console | 串口烧录内核到 SD 卡并进入控制台
 ├── linux/
 │   ├── config                    # Trimmed kernel .config | 裁剪后的内核配置
 │   ├── labcore.dts               # Board DTS (LA132, 24MHz clock, UART, 128MB RAM) | 板级设备树
@@ -53,22 +54,33 @@ acg720-linux/
 
 | English | 中文 |
 |---------|------|
-| Requirements: ACG720 board, USB cable (UART + FPGA download), Gowin EDA (`programmer_cli` / `gw_sh`), Python 3 (stdlib only), and locally built artifacts. Prebuilt binaries are not committed: follow [Building from Source](#building-from-source--从源码构建) first. | 需要：ACG720 板子、USB 数据线（UART + FPGA 下载口）、高云 EDA（提供 `programmer_cli` / `gw_sh`）、Python 3（仅用标准库），以及本地构建的产物。仓库不提交预编译二进制，请先按[从源码构建](#building-from-source--从源码构建)生成产物。 |
+| Requirements: ACG720 board with microSD card, USB cable (UART + FPGA download), Gowin EDA (`programmer_cli` / `gw_sh`), Python 3 (stdlib only), and locally built artifacts. Prebuilt binaries are not committed: follow [Building from Source](#building-from-source--从源码构建) first. | 需要：ACG720 板子并插入 microSD 卡、USB 数据线（UART + FPGA 下载口）、高云 EDA（提供 `programmer_cli` / `gw_sh`）、Python 3（仅用标准库），以及本地构建的产物。仓库不提交预编译二进制，请先按[从源码构建](#building-from-source--从源码构建)生成产物。 |
 
 ```bash
 # 1. Flash the FPGA bitstream (SRAM download, volatile) | 烧录 FPGA 比特流（SRAM 下载，断电丢失）
 #    (built to fpga/impl/pnr/project.fs | 由源码构建到 fpga/impl/pnr/project.fs)
 ./fpga/tools/flash.sh
 
-# 2. Upload the kernel over UART and enter the interactive shell
-#    串口上传内核并进入交互 Shell；默认 /dev/ttyUSB1, 115200 8N1
-#    BootROM switches to 1.5 Mbps after receiving 'F' | BootROM 收到 'F' 后切到 1.5Mbps
+# 2. Flash kernel.bin to the microSD card over UART, then boot from SD
+#    通过串口把内核烧录到 microSD 卡，然后从 SD 卡启动（默认 /dev/ttyUSB1）
+#    BootROM prints "SD OK"; uart_boot.py sends 'F' during the boot window,
+#    waits for "FAST" at 115200, uploads at 1.5 Mbps, BootROM writes SD and boots.
+#    BootROM 打印 "SD OK"；脚本在启动窗口发送 'F'，等待 115200 下的 "FAST"，
+#    以 1.5Mbps 上传，BootROM 写入 SD 卡校验后再从 SD 启动。
 python3 fpga/tools/uart_boot.py --dev /dev/ttyUSB1 --image fpga/fw/kernel.bin
 
-# 3. Non-interactive capture / auto-run a console command | 不交互，仅看日志/自动执行命令
+# 3. Later boots: just reset/re-download the bitstream; BootROM boots from SD
+#    之后每次启动：重新烧录比特流/复位即可，BootROM 自动从 SD 卡启动内核
+#    (no UART upload needed | 无需再次串口上传)
+
+# 4. Non-interactive capture / auto-run a console command | 不交互，仅看日志/自动执行命令
 python3 fpga/tools/uart_boot.py --dev /dev/ttyUSB1 --image fpga/fw/kernel.bin \
-    --no-attach --capture-seconds 30 --console-cmd $'uname -a\r'
+    --no-attach --capture-seconds 90 --console-cmd $'uname -a\r'
 ```
+
+| English | 中文 |
+|---------|------|
+| To re-flash an already-booted board, re-download the bitstream (`./fpga/tools/flash.sh`) to reset the FPGA and run `uart_boot.py` immediately: BootROM prints `SD OK (SDHC/SDXC)`, `SD IMAGE FOUND`, `F=FLASH, WAIT=SD BOOT`, waits a short boot window (~1 s) for `'F'`, then attaches the console. If no valid image is on the card, it waits for `'F'` indefinitely and prints `SEND 'F' TO FLASH`. | 若板子已启动 Linux 需要重新烧录，请重新下载比特流（`./fpga/tools/flash.sh`）复位 FPGA，并立即运行 `uart_boot.py`：BootROM 会打印 `SD OK (SDHC/SDXC)`、`SD IMAGE FOUND`、`F=FLASH, WAIT=SD BOOT`，在短暂的启动窗口等待 `'F'` 后进入控制台。如果卡上没有有效镜像，则会一直等待 `'F'` 并打印 `SEND 'F' TO FLASH`。 |
 
 | English | 中文 |
 |---------|------|
@@ -145,8 +157,9 @@ LAZYBOX=/path/to/lazybox/lazybox KERNEL_DIR=../../linux-7.2.3 ./build_rootfs.sh
 | `0x00100000` | bootargs string (written by BootROM, read by kernel) / bootargs 字符串（BootROM 写入，内核读取） |
 | `0x00200000` | `kernel.bin` load address / 内核加载地址 |
 | `0x0044e000` | Kernel entry (`vmlinux` ELF entry offset `0x24e000`) / 内核入口 |
-| `0x1c000000` | BootROM (4KB, `bootrom.v` initializes from `fw/bootrom.hex`) / BootROM |
+| `0x1c000000` | BootROM (8KB, `bootrom.v` initializes 2048 words from `fw/bootrom.hex`) / BootROM |
 | `0x1fe00000` | 16550A UART (`reg-shift=2`, IRQ 2) |
+| `0x1fe01000` | microSD SPI master (`sd_spi_master.v`: CTRL, DIV, TXDATA, RXDATA, STATUS) |
 
 | English | 中文 |
 |---------|------|
@@ -154,10 +167,19 @@ LAZYBOX=/path/to/lazybox/lazybox KERNEL_DIR=../../linux-7.2.3 ./build_rootfs.sh
 
 | Steps / 步骤 | English | 中文 |
 |------|---------|------|
-| 1 | Power-on at 115200 baud, print `LA32-ACG720 BOOTROM` / `SEND 'F' TO START`. | 上电默认 115200 baud，打印 `LA32-ACG720 BOOTROM` / `SEND 'F' TO START`。 |
-| 2 | Host sends `F`; BootROM switches to 1.5 Mbps and replies `FAST`. | 主机发 `F`，BootROM 切到 1.5 Mbps 并回 `FAST`。 |
-| 3 | Host sends `<u32 length> <data> <u32 byte-sum>`; BootROM writes DDR3, verifies and replies `OK`. | 主机发送 `<u32 长度> <数据> <u32 字节和>`，BootROM 写入 DDR3 并校验，回 `OK`。 |
-| 4 | BootROM waits for TX FIFO drain, restores 115200 (divisor 13 @ 24MHz), sets `a0=0, a1=bootargs` and jumps to the kernel entry. | BootROM 等待 TX FIFO 排空后把 UART 恢复为 115200（24MHz 下 divisor 13），设置 `a0=0, a1=bootargs 指针` 后跳转到内核入口。 |
+| 1 | Power-on at 115200 baud, print `LA32-ACG720 BOOTROM`, initialise microSD in SPI mode (400kHz init -> 6MHz working clock): print `SD OK (SDHC/SDXC)` or `SD FAIL`. | 上电默认 115200 baud，打印 `LA32-ACG720 BOOTROM`，以 SPI 模式初始化 microSD（400kHz 初始化 -> 6MHz 工作时钟）：打印 `SD OK (SDHC/SDXC)` 或 `SD FAIL`。 |
+| 2 | If a valid image header exists (LBA 2048, magic `LA32IMG\0`), print `SD IMAGE FOUND` / `F=FLASH, WAIT=SD BOOT` and wait ~2s for host `F`; otherwise print `SD NO IMAGE` and wait indefinitely for `SEND 'F' TO FLASH`. | 如果存在有效镜像头（LBA 2048，magic `LA32IMG\0`），打印 `SD IMAGE FOUND` / `F=FLASH, WAIT=SD BOOT` 并等待约 1 秒接收主机 `F`；否则打印 `SD NO IMAGE` 并一直等待 `SEND 'F' TO FLASH`。 |
+| 3 | Flash mode: `F` -> BootROM prints `FAST` at 115200, switches to 1.5 Mbps; host sends `<u32 length> <data> <u32 byte-sum>`. BootROM checks the sum, writes header (LBA 2048) + payload blocks (LBA 2049..) to SD, prints `OK`, restores 115200. | 烧录模式：收到 `F` 后 BootROM 在 115200 下打印 `FAST`，切到 1.5 Mbps；主机发送 `<u32 长度> <数据> <u32 字节和>`。BootROM 校验字节和，把镜像头（LBA 2048）+ 数据块（LBA 2049 起）写入 SD 卡，打印 `OK`，恢复 115200。 |
+| 4 | Boot: BootROM reads the header + image from SD into DDR3 `0x00200000`, verifies the byte sum, sets `a0=0, a1=bootargs` and jumps to `0x0044e000`. (After flashing it reloads the image from SD to verify it.) | 启动：BootROM 从 SD 卡读取镜像头+数据到 DDR3 `0x00200000`，校验字节和，设置 `a0=0, a1=bootargs 指针` 后跳转到 `0x0044e000`。（烧录完成后同样从 SD 卡重新加载并校验，确认 SD 启动链路可用。） |
+
+| SD layout / SD 卡布局 | Offset / 偏移 | Content / 内容 |
+|------|------|------|
+| Header block LBA 2048 (1 MiB) | +0 | magic `"LA32IMG\0"` (8 bytes) |
+| | +8 | `u32` payload size in bytes / 镜像字节数 |
+| | +12 | `u32` byte-sum checksum / 字节和校验 |
+| | +16 | `u32` load address `0x00200000` / 加载地址 |
+| | +20 | `u32` entry address `0x0044e000` / 入口地址 |
+| Data LBA 2049.. | — | raw kernel image, 512-byte blocks, last block zero-padded / 原始内核镜像，512 字节块，最后一块补零 |
 
 ### CPU and Bus / CPU 与总线
 
@@ -176,6 +198,14 @@ LAZYBOX=/path/to/lazybox/lazybox KERNEL_DIR=../../linux-7.2.3 ./build_rootfs.sh
 | **Reset polarity**: input `rst_pclk` is connected to `hdmi_rst_n` (active-low), so internal pixel/blink counters must reset with `if (!rst_pclk)` (the earlier inverted version held the whole video timing in reset, leaving the monitor with no signal). | **复位极性**：输入端 `rst_pclk` 接 `hdmi_rst_n`（低有效），因此内部像素/闪烁计数器必须用 `if (!rst_pclk)` 复位（此前写反会导致整个视频时序被按住，显示器无信号）。 |
 | `dvi_encoder.v`: soft TMDS 8b/10b encoding per channel + `serdes_4b_10to1` (serialized by the project-owned `oddr_serializer.v` wrapper around Gowin ODDR primitives, 125 MHz 5x clock, DDR sampling), differential TMDS clock/data via `ELVDS_OBUF` to both HDMI ports (pins in `src/soc_acg720.cst`). | `dvi_encoder.v`：软 TMDS 8b/10b 编码（每通道 10-bit）+ `serdes_4b_10to1`（由本项目自写的 `oddr_serializer.v` 封装高云 ODDR 原语实现并串转换，125 MHz 5x 时钟，双沿采样），生成差分 TMDS 时钟和数据，`ELVDS_OBUF` 输出到两路 HDMI 引脚（引脚见 `src/soc_acg720.cst`）。 |
 | HDMI power/wake-up sequence in `soc_top.v`: after PLL lock, keep `hdmi1_oe/hdmi2_oe` low for ~0.67 s (`pwr_cnt[24]`) before asserting 5V, giving the monitor a clean 5V/HPD rising edge; wait another ~10 ms (`link_cnt[19]`) before releasing `hdmi_rst_n` to send TMDS, so the monitor re-detects and locks without unplugging the cable. | `soc_top.v` 中的 HDMI 上电/唤醒时序：PLL lock 后先保持 `hdmi1_oe/hdmi2_oe` 为低约 0.67 s（`pwr_cnt[24]`），再拉高 5V 电源开关，给显示器一个干净的 5V/HPD 上升沿；之后再等约 10 ms（`link_cnt[19]`）释放 `hdmi_rst_n`，开始发送 TMDS 信号；这样无需拔插 HDMI 线即可让显示器重新检测并锁定画面。 |
+
+### microSD Card / microSD 卡
+
+| English | 中文 |
+|---------|------|
+| `sd_spi_master.v` implements a simple 8-bit SPI master in the `core_clk` (24 MHz) domain. The SD card is driven in SPI mode: `SD_CLK`=SCLK (N3), `SD_CMD`=MOSI (N4), `SD_DATA0`=MISO (R1, pull-up), `SD_DATA3`=CS (K6); `SD_DATA1/2` are tied high. Pins are constrained in `src/soc_acg720.cst`. | `sd_spi_master.v` 在 `core_clk`（24 MHz）域实现简单 8 位 SPI 主控。SD 卡采用 SPI 模式：`SD_CLK`=SCLK (N3)、`SD_CMD`=MOSI (N4)、`SD_DATA0`=MISO (R1，上拉)、`SD_DATA3`=CS (K6)；`SD_DATA1/2` 固定拉高。引脚约束见 `src/soc_acg720.cst`。 |
+| BootROM implements SD SPI protocol (CMD0/CMD8/ACMD41/CMD58, CMD17 single-block read, CMD24 single-block write); supports SDHC/SDXC block addressing (32GB card tested) and requires SD v2.0+. Init clock is 400 kHz (`DIV=29`), working clock 6 MHz (`DIV=1`). | BootROM 实现 SD SPI 协议（CMD0/CMD8/ACMD41/CMD58、CMD17 单块读、CMD24 单块写）；支持 SDHC/SDXC 块寻址（已用 32GB 卡验证），要求 SD v2.0+。初始化时钟 400 kHz（`DIV=29`），工作时钟 6 MHz（`DIV=1`）。 |
+| The kernel itself still runs from the embedded lazybox initramfs; the SD card currently holds the raw kernel image loaded by BootROM (no partition table / filesystem). | 内核本身仍使用内嵌的 lazybox initramfs 运行；SD 卡目前存放 BootROM 加载的原始内核镜像（无分区表/文件系统）。 |
 
 ### Kernel Trimming Notes / 内核裁剪要点
 
@@ -202,6 +232,12 @@ LAZYBOX=/path/to/lazybox/lazybox KERNEL_DIR=../../linux-7.2.3 ./build_rootfs.sh
 | `uart_boot.py` 无法运行 | 脚本需要可执行权限（仓库已设置），或直接用 `python3` 调用。 |
 | Serial shell appears stuck | Check baud/terminal occupancy with `stty -F /dev/ttyUSB1 115200 raw`; if needed reflash and re-upload the kernel. |
 | 串口 Shell 看起来卡住 | 先用 `stty -F /dev/ttyUSB1 115200 raw` 检查波特率/终端占用；必要时重新烧录并按快速开始重新上传内核。 |
+| `SD FAIL` in BootROM banner | Card not inserted / not making contact / not an SD v2.0+ (SDHC/SDXC) card; re-insert the card and reflash the bitstream. |
+| BootROM 横幅出现 `SD FAIL` | 卡未插入/接触不良/不是 SD v2.0+（SDHC/SDXC）卡；重新插卡并重新烧录比特流。 |
+| `SD NO IMAGE` or `SD LOAD FAIL` | SD card has no valid image (or checksum mismatch); run `uart_boot.py` to flash the kernel to SD first. |
+| `SD NO IMAGE` 或 `SD LOAD FAIL` | SD 卡没有有效镜像（或校验失败）；先运行 `uart_boot.py` 通过串口烧录内核到 SD 卡。 |
+| `uart_boot.py` times out waiting for `FAST` | BootROM already finished the boot window and booted Linux (or SD init failed); re-download the bitstream (`./fpga/tools/flash.sh`) to reset the FPGA and run the script immediately. |
+| `uart_boot.py` 等待 `FAST` 超时 | BootROM 已结束启动窗口进入 Linux（或 SD 初始化失败）；重新下载比特流（`./fpga/tools/flash.sh`）复位 FPGA 后立即运行脚本。 |
 
 ## License / 许可证
 

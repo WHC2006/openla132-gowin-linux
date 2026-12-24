@@ -15,10 +15,10 @@ TC="${TC_PREFIX:-${CROSS_COMPILE:-loongarch32s-unknown-linux-gnusf-}}"
 python3 - <<'EOF'
 data = open('fw/bootrom.bin', 'rb').read()
 print("bootrom size:", len(data))
-assert len(data) <= 4096
+assert len(data) <= 8192
 data += b'\x00' * ((-len(data)) % 4)
 words = [int.from_bytes(data[i:i + 4], 'little') for i in range(0, len(data), 4)]
-words += [0] * (1024 - len(words))
+words += [0] * (2048 - len(words))
 with open('fw/bootrom.hex', 'w') as f:
     for w in words:
         f.write('%08x\n' % w)

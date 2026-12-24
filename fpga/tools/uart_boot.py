@@ -1,12 +1,17 @@
 #!/usr/bin/env python3
-"""Upload kernel.bin to LA32 ACG720 BootROM over UART and attach an
-interactive terminal (stdin/stdout) to the booted Linux console.
+"""Flash kernel.bin to the ACG720 microSD card over UART, then boot from SD,
+and attach an interactive terminal (stdin/stdout) to the Linux console.
 
 Protocol (fw/bootrom.c):
-  115200 8N1 (core clock 24MHz, divisor 13): BootROM prints "SEND 'F' TO START"
-  host sends 'F' -> BootROM prints "FAST" and switches to 1.5 Mbps (divisor 1)
-  1500000 8N1: <u32 size> <data> <u32 byte-sum>, BootROM replies "OK"
-  BootROM jumps to kernel; console returns to ~115200 8N1.
+  115200 8N1 (core clock 24MHz, divisor 13):
+      BootROM initialises the SD card; if an image is present it waits briefly
+      ("F=FLASH, WAIT=SD BOOT"); if no image is present it prints
+      "SEND 'F' TO FLASH".
+  host sends 'F' -> BootROM prints "FAST\r\n" at 115200, then switches to
+      1.5 Mbps (divisor 1)
+  1500000 8N1: <u32 size> <data> <u32 byte-sum>; BootROM writes the image to
+      SD (LBA 2048 header + data), replies "OK\r\n", restores 115200 and
+      boots the image back from SD.
 """
 import argparse
 import fcntl
@@ -22,6 +27,10 @@ TCSETS2 = 0x402C542B
 BOTHER = 0x1000
 CBAUD = 0x100F
 CRTSCTS = 0x80000000
+
+DEFAULT_IMAGE = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+    'fpga', 'fw', 'kernel.bin')
 
 
 def set_baud(fd, baud):
@@ -78,9 +87,11 @@ def upload(dev, image_path, no_attach=False, capture_seconds=60.0,
 
         # If the BootROM is already sitting at its prompt, it may have
         # printed the banner before we opened the port. Send 'F' regardless.
-        print("[uart_boot] sending 'F' to enter fast loader", flush=True)
+        # If it is still initialising the SD card, the UART RX FIFO holds it.
+        print("[uart_boot] sending 'F' to enter flash mode", flush=True)
         os.write(fd, b'F')
-        time.sleep(0.1)
+        # BootROM replies "FAST\r\n" at 115200 before switching to 1.5 Mbps.
+        read_until(fd, b"FAST\r\n", timeout=30.0, echo=True)
         set_baud(fd, 1500000)
         time.sleep(0.02)
         termios.tcflush(fd, termios.TCIFLUSH)
@@ -106,18 +117,19 @@ def upload(dev, image_path, no_attach=False, capture_seconds=60.0,
                 print(f"[uart_boot] {sent}/{len(payload)} ({time.time()-t0:.1f}s)",
                       flush=True)
                 next_report += 512 * 1024
-        print(f"[uart_boot] upload sent in {time.time()-t0:.2f}s, waiting for OK...",
-              flush=True)
+        print(f"[uart_boot] upload sent in {time.time()-t0:.2f}s, "
+              f"waiting for SD write + OK...", flush=True)
 
         flags = fcntl.fcntl(fd, fcntl.F_GETFL)
         fcntl.fcntl(fd, fcntl.F_SETFL, flags | os.O_NONBLOCK)
-        read_until(fd, b"OK\r\n", timeout=20.0, echo=True)
-        print("\n[uart_boot] kernel loaded, switching console to 115200", flush=True)
-        # BootROM -> kernel transition is quick; switch host baud right away
-        # so the beginning of the kernel log is not missed.
-        time.sleep(0.001)
+        # Writing the image to SD and verifying can take a while.
+        read_until(fd, b"OK\r\n", timeout=240.0, echo=True)
+        print("\n[uart_boot] image written to SD, switching console to 115200",
+              flush=True)
+        # BootROM restores 115200 and reloads the image from SD (several s).
+        time.sleep(0.005)
         set_baud(fd, 115200)
-        time.sleep(0.001)
+        time.sleep(0.005)
         termios.tcflush(fd, termios.TCIFLUSH)
 
         if no_attach:
@@ -182,7 +194,7 @@ if __name__ == '__main__':
     ap.add_argument('--dev', default='/dev/ttyUSB1')
     ap.add_argument('--image', default=DEFAULT_IMAGE)
     ap.add_argument('--no-attach', action='store_true')
-    ap.add_argument('--capture-seconds', type=float, default=60.0)
+    ap.add_argument('--capture-seconds', type=float, default=90.0)
     ap.add_argument('--console-cmd', default=None)
     args = ap.parse_args()
     upload(args.dev, args.image, args.no_attach, args.capture_seconds,

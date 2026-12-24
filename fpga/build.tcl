@@ -6,6 +6,7 @@ add_file -type verilog src/bootrom.v
 add_file -type verilog src/font_rom.v
 add_file -type verilog src/char_ram.v
 add_file -type verilog src/uart_16550_bus.v
+add_file -type verilog src/sd_spi_master.v
 add_file -type verilog src/async_fifo.v
 add_file -type verilog src/axi_cdc_bridge.v
 add_file -type verilog src/axi_ddr3_bridge.v

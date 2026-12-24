@@ -1,10 +1,10 @@
 module bootrom(
     input  wire        clk,
     input  wire        ce,
-    input  wire [9:0]  addr,
+    input  wire [10:0] addr,
     output reg  [31:0] rdata
 );
-    reg [31:0] mem [0:1023];
+    reg [31:0] mem [0:2047];
     initial begin
         $readmemh("fw/bootrom.hex", mem);
     end

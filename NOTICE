@@ -53,7 +53,7 @@ Files / 文件:
   - SoC integration and bus adaptation (SoC 集成与总线适配):
     `fpga/src/soc_top.v`, `soc_interconnect.v`, `soc_pll.v`,
     `async_fifo.v`, `axi_cdc_bridge.v`, `axi_ddr3_bridge.v`,
-    `uart_16550_bus.v`, `openla132_all.v`
+    `uart_16550_bus.v`, `sd_spi_master.v`, `openla132_all.v`
   - HDMI text terminal and video output (HDMI 文本终端与视频输出):
     `fpga/src/hdmi_text_terminal.v`, `char_ram.v`, `font_rom.v`,
     `dvi_encoder.v` (soft TMDS encoder + serializer wrapper),
@@ -63,6 +63,11 @@ Files / 文件:
   - BootROM (启动 ROM):
     `fpga/src/bootrom.v`, `fpga/fw/bootrom.c`, `fpga/fw/start.S`,
     `fpga/fw/bootrom.ld`, `fpga/fw/bootrom.hex`
+    (8KB BootROM: initialises the microSD card in SPI mode, boots the kernel
+    image from SD, and implements the UART-to-SD flash protocol; SD protocol
+    is original code with no third-party SD library.
+    8KB BootROM：以 SPI 模式初始化 microSD 卡、从 SD 卡启动内核，并实现
+    串口烧录到 SD 卡的协议；SD 协议为自写代码，未引入第三方 SD 库。)
   - Constraints and Gowin build scripts (约束与高云构建脚本):
     `fpga/src/soc_acg720.cst`, `fpga/src/soc_acg720.sdc`,
     `fpga/build.tcl`, `fpga/pnr.tcl`, `fpga/tools/**`

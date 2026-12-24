@@ -1,7 +1,8 @@
 // Simple AXI3 interconnect for one OpenLA132 master:
 //   0x0000_0000 - 0x0FFF_FFFF : DDR3 (via axi_ddr3_bridge)
-//   0x1C00_0000 - 0x1C00_0FFF : BootROM (BRAM)
+//   0x1C00_0000 - 0x1C00_1FFF : BootROM (8KB BRAM)
 //   0x1FE0_0000 - 0x1FE0_0FFF : 16550A UART
+//   0x1FE0_1000 - 0x1FE0_1FFF : microSD SPI master
 module soc_interconnect(
     input  wire        clk,
     input  wire        rst,
@@ -76,7 +77,7 @@ module soc_interconnect(
 
     // BootROM
     output wire        boot_ce,
-    output wire [9:0]  boot_addr,
+    output wire [10:0] boot_addr,
     input  wire [31:0] boot_rdata,
 
     // UART simple bus
@@ -85,16 +86,26 @@ module soc_interconnect(
     output wire [2:0]  uart_addr,
     output wire [31:0] uart_wdata,
     output wire [3:0]  uart_wstrb,
-    input  wire [31:0] uart_rdata
+    input  wire [31:0] uart_rdata,
+
+    // microSD SPI master simple bus
+    output wire        sd_req,
+    output wire        sd_we,
+    output wire [2:0]  sd_addr,
+    output wire [31:0] sd_wdata,
+    output wire [3:0]  sd_wstrb,
+    input  wire [31:0] sd_rdata
 );
     // ---------------- decode ----------------
     wire ar_ddr  = (m_araddr[31:28] == 4'h0);
-    wire ar_boot = (m_araddr[31:12] == 20'h1C000);
+    wire ar_boot = (m_araddr[31:13] == 19'hE000);
     wire ar_uart = (m_araddr[31:12] == 20'h1FE00);
+    wire ar_sd   = (m_araddr[31:12] == 20'h1FE01);
 
     wire aw_ddr  = (m_awaddr[31:28] == 4'h0);
-    wire aw_boot = (m_awaddr[31:12] == 20'h1C000);
+    wire aw_boot = (m_awaddr[31:13] == 19'hE000);
     wire aw_uart = (m_awaddr[31:12] == 20'h1FE00);
+    wire aw_sd   = (m_awaddr[31:12] == 20'h1FE01);
 
     // ---------------- read FSM ----------------
     localparam RD_IDLE     = 3'd0;
@@ -102,13 +113,15 @@ module soc_interconnect(
     localparam RD_BOOT     = 3'd2;
     localparam RD_UART_REQ = 3'd3;
     localparam RD_UART_DAT = 3'd4;
+    localparam RD_SD_REQ   = 3'd5;
+    localparam RD_SD_DAT   = 3'd6;
 
     reg [2:0]  rd_st;
     reg [3:0]  rd_id;
     reg [2:0]  rd_uaddr;
 
     assign m_arready = (rd_st == RD_IDLE) &&
-                       (ar_ddr ? br_arready : (ar_boot || ar_uart));
+                       (ar_ddr ? br_arready : (ar_boot || ar_uart || ar_sd));
 
     assign br_arvalid = (rd_st == RD_IDLE) && m_arvalid && ar_ddr;
     assign br_arid    = m_arid;
@@ -117,16 +130,17 @@ module soc_interconnect(
     assign br_arsize  = m_arsize;
 
     assign boot_ce   = (rd_st == RD_IDLE) && m_arvalid && ar_boot;
-    assign boot_addr = m_araddr[11:2];
+    assign boot_addr = m_araddr[12:2];
 
     assign m_rvalid = (rd_st == RD_DDR)      ? br_rvalid :
                       (rd_st == RD_BOOT)     ? 1'b1 :
-                      (rd_st == RD_UART_DAT) ? 1'b1 : 1'b0;
-    assign m_rid    = (rd_st == RD_DDR)  ? br_rid :
-                      (rd_st == RD_UART_DAT) ? rd_id : rd_id;
+                      (rd_st == RD_UART_DAT) ? 1'b1 :
+                      (rd_st == RD_SD_DAT)   ? 1'b1 : 1'b0;
+    assign m_rid    = (rd_st == RD_DDR)  ? br_rid : rd_id;
     assign m_rdata  = (rd_st == RD_DDR)      ? br_rdata :
                       (rd_st == RD_BOOT)     ? boot_rdata :
-                      (rd_st == RD_UART_DAT) ? uart_rdata : 32'd0;
+                      (rd_st == RD_UART_DAT) ? uart_rdata :
+                      (rd_st == RD_SD_DAT)   ? sd_rdata : 32'd0;
     assign m_rresp  = (rd_st == RD_DDR) ? br_rresp : 2'b00;
     assign m_rlast  = (rd_st == RD_DDR) ? br_rlast : 1'b1;
     assign br_rready = (rd_st == RD_DDR) && m_rready;
@@ -143,11 +157,12 @@ module soc_interconnect(
     reg [3:0]  wr_id;
     reg [2:0]  wr_uaddr;
     reg        wr_is_uart;
+    reg        wr_is_sd;
     reg [31:0] wr_wdata;
     reg [3:0]  wr_wstrb;
 
     assign m_awready = (wr_st == WR_IDLE) &&
-                       (aw_ddr ? br_awready : (aw_boot || aw_uart));
+                       (aw_ddr ? br_awready : (aw_boot || aw_uart || aw_sd));
 
     assign br_awvalid = (wr_st == WR_IDLE) && m_awvalid && aw_ddr;
     assign br_awid    = m_awid;
@@ -179,6 +194,16 @@ module soc_interconnect(
     assign uart_wdata = wr_wdata;
     assign uart_wstrb = wr_wstrb;
 
+    // microSD SPI master bus arbitration
+    wire sd_rd_req = (rd_st == RD_SD_REQ);
+    wire sd_wr_req = (wr_st == WR_SIMPLE_REQ) && wr_is_sd && !sd_rd_req;
+
+    assign sd_req   = sd_rd_req || sd_wr_req;
+    assign sd_we    = sd_wr_req;
+    assign sd_addr  = sd_rd_req ? rd_uaddr : wr_uaddr;
+    assign sd_wdata = wr_wdata;
+    assign sd_wstrb = wr_wstrb;
+
     always @(posedge clk) begin
         if (rst) begin
             rd_st    <= RD_IDLE;
@@ -188,6 +213,7 @@ module soc_interconnect(
             wr_id    <= 4'd0;
             wr_uaddr <= 3'd0;
             wr_is_uart <= 1'b0;
+            wr_is_sd   <= 1'b0;
             wr_wdata <= 32'd0;
             wr_wstrb <= 4'd0;
         end else begin
@@ -204,6 +230,10 @@ module soc_interconnect(
                             rd_id    <= m_arid;
                             rd_uaddr <= m_araddr[4:2];
                             rd_st    <= RD_UART_REQ;
+                        end else if (ar_sd) begin
+                            rd_id    <= m_arid;
+                            rd_uaddr <= m_araddr[4:2];
+                            rd_st    <= RD_SD_REQ;
                         end
                     end
                 end
@@ -222,6 +252,13 @@ module soc_interconnect(
                     if (m_rready)
                         rd_st <= RD_IDLE;
                 end
+                RD_SD_REQ: begin
+                    rd_st <= RD_SD_DAT;
+                end
+                RD_SD_DAT: begin
+                    if (m_rready)
+                        rd_st <= RD_IDLE;
+                end
                 default: rd_st <= RD_IDLE;
             endcase
 
@@ -235,6 +272,7 @@ module soc_interconnect(
                             wr_id      <= m_awid;
                             wr_uaddr   <= m_awaddr[4:2];
                             wr_is_uart <= aw_uart;
+                            wr_is_sd   <= aw_sd;
                             wr_st      <= WR_SIMPLE_W;
                         end
                     end
@@ -256,8 +294,15 @@ module soc_interconnect(
                     end
                 end
                 WR_SIMPLE_REQ: begin
-                    if (!wr_is_uart || !uart_rd_req)
+                    if (wr_is_uart) begin
+                        if (!uart_rd_req)
+                            wr_st <= WR_SIMPLE_RESP;
+                    end else if (wr_is_sd) begin
+                        if (!sd_rd_req)
+                            wr_st <= WR_SIMPLE_RESP;
+                    end else begin
                         wr_st <= WR_SIMPLE_RESP;
+                    end
                 end
                 WR_SIMPLE_RESP: begin
                     if (m_bready)

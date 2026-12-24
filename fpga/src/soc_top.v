@@ -2,13 +2,22 @@
 // - OpenLA132 core (MMU + 16KB I/D caches)
 // - 256MB DDR3 via Gowin native controller
 // - 16550A UART at 0x1fe00000
-// - BootROM at 0x1c000000 (UART kernel loader)
+// - BootROM at 0x1c000000 (8KB: SD card boot loader + UART flasher)
+// - microSD card in SPI mode at 0x1fe01000
 // - HDMI 640x480 text terminal mirroring UART TX
 module soc_top(
     input  wire        clk50M,
 
     output wire        uart_tx,
     input  wire        uart_rx,
+
+    // microSD socket (SPI mode: DAT3=CS, CMD=MOSI, DAT0=MISO, CLK=SCLK)
+    output wire        sd_clk,
+    output wire        sd_cmd,
+    input  wire        sd_dat0,
+    output wire        sd_dat1,
+    output wire        sd_dat2,
+    output wire        sd_dat3,
 
     // DDR3
     output wire [13:0] ddr_addr,
@@ -219,7 +228,7 @@ module soc_top(
     wire [1:0]  bd_bresp;
 
     wire        boot_ce;
-    wire [9:0]  boot_addr;
+    wire [10:0] boot_addr;
     wire [31:0] boot_rdata;
 
     wire        uart_req, uart_we;
@@ -230,6 +239,13 @@ module soc_top(
     wire        uart_irq;
     wire        uart_tx_start_valid;
     wire [7:0]  uart_tx_start_data;
+
+    wire        sd_req, sd_we;
+    wire [2:0]  sd_addr;
+    wire [31:0] sd_wdata;
+    wire [3:0]  sd_wstrb;
+    wire [31:0] sd_rdata;
+    wire        sd_cs_n;
 
     soc_interconnect u_ic(
         .clk        (core_clk),
@@ -306,7 +322,13 @@ module soc_top(
         .uart_addr  (uart_addr),
         .uart_wdata (uart_wdata),
         .uart_wstrb (uart_wstrb),
-        .uart_rdata (uart_rdata)
+        .uart_rdata (uart_rdata),
+        .sd_req     (sd_req),
+        .sd_we      (sd_we),
+        .sd_addr    (sd_addr),
+        .sd_wdata   (sd_wdata),
+        .sd_wstrb   (sd_wstrb),
+        .sd_rdata   (sd_rdata)
     );
 
     bootrom u_bootrom(
@@ -334,6 +356,25 @@ module soc_top(
         .tx_start_valid(uart_tx_start_valid),
         .tx_start_data (uart_tx_start_data)
     );
+
+    // ===================== microSD SPI master =====================
+    sd_spi_master u_sd_spi(
+        .clk      (core_clk),
+        .rst      (core_rst),
+        .bus_req  (sd_req),
+        .bus_we   (sd_we),
+        .bus_addr (sd_addr),
+        .bus_wdata(sd_wdata),
+        .bus_wstrb(sd_wstrb),
+        .bus_rdata(sd_rdata),
+        .sd_clk   (sd_clk),
+        .sd_mosi  (sd_cmd),
+        .sd_miso  (sd_dat0),
+        .sd_cs_n  (sd_cs_n)
+    );
+    assign sd_dat3 = sd_cs_n;
+    assign sd_dat1 = 1'b1;
+    assign sd_dat2 = 1'b1;
 
     // ===================== AXI CDC (24MHz core <-> 50MHz DDR) =====================
     axi_cdc_bridge u_cdc(
